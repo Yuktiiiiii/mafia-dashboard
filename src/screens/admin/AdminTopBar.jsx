@@ -3,22 +3,19 @@ import { Avatar, Button, TopBar } from "../../ui";
 import "./AdminTopBar.css";
 
 /**
- * AdminTopBar (§7.2) — composes the ui/ TopBar admin variant (which owns
- * the six-segment spectrum hairline). Presentational: every handler and
- * timestamp comes from AdminPortal.jsx.
+ * AdminTopBar
  *
- * - lockup 20px + "ADMIN" micro-label
- * - live sync pill: green dot + "Synced 3s ago" (mono tabular), ticking
- *   every 1 s off the latest candidates-snapshot receipt timestamp
- * - Export Button (§2 #27): no filters active → onExport("all") directly;
- *   filters active → scope popover "Export {M} filtered" / "Export all {N}".
- *   `exportBusy` shows the width-locked progress spinner on the button.
- * - overflow "⋯" menu: Check-in desk… (desk feature 2026-07-20: the
- *   allowlist Dialog in AdminPortal.jsx) · Import time slots… (stage B
- *   2026-07-20: the slot-sheet import Dialog in AdminPortal.jsx) · Force
- *   logout all… · Danger zone… (§7.8: amber Reset / red Delete, each
- *   opening its typed-confirm Dialog in AdminPortal.jsx) · Sign out
- * - user chip: Avatar initials + email
+ * Presentational admin navigation bar.
+ *
+ * The sync indicator is driven by `lastSyncAt`, which is supplied by
+ * AdminPortal.jsx from the Firestore snapshot listeners.
+ *
+ * It shows:
+ *   ● Live
+ *   Last updated 7:53:21 PM · 4s ago
+ *
+ * This makes it immediately clear to an admin when the dashboard last
+ * received fresh backend data.
  */
 export default function AdminTopBar({
   lastSyncAt,
@@ -37,69 +34,115 @@ export default function AdminTopBar({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [dangerOpen, setDangerOpen] = useState(false);
+
   const menuRef = useRef(null);
 
-  // §2 #27 export scope popover (only reachable when filters are active).
+  // Export scope popover.
   const [exportOpen, setExportOpen] = useState(false);
   const exportRef = useRef(null);
 
-  // 1 s tick drives the "Synced Ns ago" pill.
+  /*
+   * Re-render once every second so the relative "ago" value stays current.
+   * The actual timestamp itself always comes from Firestore snapshot receipt.
+   */
   const [, setTick] = useState(0);
+
   useEffect(() => {
-    const iv = setInterval(() => setTick((t) => t + 1), 1000);
-    return () => clearInterval(iv);
+    const interval = setInterval(() => {
+      setTick((tick) => tick + 1);
+    }, 1000);
+
+    return () => clearInterval(interval);
   }, []);
 
-  // Outside click + Esc close the overflow menu.
+  /*
+   * Close overflow menu when clicking outside or pressing Escape.
+   */
   useEffect(() => {
     if (!menuOpen) {
       setDangerOpen(false);
       return undefined;
     }
-    const onDown = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) {
+
+    const handleMouseDown = (event) => {
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(event.target)
+      ) {
         setMenuOpen(false);
       }
     };
-    const onKey = (e) => {
-      if (e.key === "Escape") setMenuOpen(false);
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
     };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+
     return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [menuOpen]);
 
-  // Outside click + Esc close the export scope popover.
+  /*
+   * Close export scope popover when clicking outside or pressing Escape.
+   */
   useEffect(() => {
     if (!exportOpen) return undefined;
-    const onDown = (e) => {
-      if (exportRef.current && !exportRef.current.contains(e.target)) {
+
+    const handleMouseDown = (event) => {
+      if (
+        exportRef.current &&
+        !exportRef.current.contains(event.target)
+      ) {
         setExportOpen(false);
       }
     };
-    const onKey = (e) => {
-      if (e.key === "Escape") setExportOpen(false);
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setExportOpen(false);
+      }
     };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+
     return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [exportOpen]);
 
+  /*
+   * Close the overflow menu before running an action.
+   */
   const pick = (fn) => () => {
     setMenuOpen(false);
-    if (fn) fn();
+
+    if (fn) {
+      fn();
+    }
   };
 
+  /*
+   * Export behaviour:
+   *
+   * No active filters:
+   *   Export all candidates immediately.
+   *
+   * Active filters:
+   *   Open the scope menu so the admin can choose filtered/all.
+   */
   const handleExportClick = () => {
     if (exportBusy) return;
+
     if (filtersActive) {
-      setExportOpen((o) => !o);
+      setExportOpen((open) => !open);
     } else {
       onExport("all");
     }
@@ -110,15 +153,54 @@ export default function AdminTopBar({
     onExport(scope);
   };
 
-  let syncLabel;
-  let waiting = false;
-  if (lastSyncAt) {
-    const s = Math.max(0, Math.floor((Date.now() - lastSyncAt.getTime()) / 1000));
-    syncLabel = s < 60 ? `Synced ${s}s ago` : `Synced ${Math.floor(s / 60)}m ago`;
-  } else {
-    syncLabel = "Waiting for data…";
-    waiting = true;
-  }
+  /*
+   * Format the "ago" portion of the sync indicator.
+   */
+  const getRelativeSyncTime = () => {
+    if (!lastSyncAt) {
+      return "Waiting for data…";
+    }
+
+    const elapsedSeconds = Math.max(
+      0,
+      Math.floor((Date.now() - lastSyncAt.getTime()) / 1000)
+    );
+
+    if (elapsedSeconds < 60) {
+      return `${elapsedSeconds}s ago`;
+    }
+
+    const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+
+    if (elapsedMinutes < 60) {
+      return `${elapsedMinutes}m ago`;
+    }
+
+    const elapsedHours = Math.floor(elapsedMinutes / 60);
+
+    return `${elapsedHours}h ago`;
+  };
+
+  /*
+   * Format the exact time at which the dashboard received the latest
+   * Firestore snapshot.
+   */
+  const getAbsoluteSyncTime = () => {
+    if (!lastSyncAt) {
+      return null;
+    }
+
+    return lastSyncAt.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  };
+
+  const isWaiting = !lastSyncAt;
+
+  const relativeSyncTime = getRelativeSyncTime();
+  const absoluteSyncTime = getAbsoluteSyncTime();
 
   return (
     <TopBar
@@ -130,31 +212,84 @@ export default function AdminTopBar({
             src="/brand/wordmark-white.png"
             alt="MAFIA"
           />
-          <span className="admin-topbar__microlabel">Admin</span>
+
+          <span className="admin-topbar__microlabel">
+            Admin
+          </span>
         </>
       }
       right={
         <>
+          {/* Live data status */}
           <span
             className={
-              "admin-sync" + (waiting ? " admin-sync--waiting" : "")
+              "admin-sync" +
+              (isWaiting ? " admin-sync--waiting" : "")
             }
             role="status"
+            aria-live="polite"
+            title={
+              absoluteSyncTime
+                ? `Latest Firestore update received at ${absoluteSyncTime}`
+                : "Waiting for the first Firestore update"
+            }
           >
-            <span className="admin-sync__dot" aria-hidden="true" />
-            <span className="admin-sync__label">{syncLabel}</span>
+            <span
+              className="admin-sync__dot"
+              aria-hidden="true"
+            />
+
+            <span className="admin-sync__status">
+              {isWaiting ? "Waiting" : "Live"}
+            </span>
+
+            {!isWaiting && (
+              <>
+                <span
+                  className="admin-sync__separator"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+
+                <span className="admin-sync__label">
+                  Last updated {absoluteSyncTime}
+                </span>
+
+                <span
+                  className="admin-sync__relative"
+                  aria-label={`Updated ${relativeSyncTime}`}
+                >
+                  · {relativeSyncTime}
+                </span>
+              </>
+            )}
+
+            {isWaiting && (
+              <span className="admin-sync__label">
+                for data…
+              </span>
+            )}
           </span>
-          <span className="admin-topbar__menuwrap" ref={exportRef}>
+
+          {/* Export */}
+          <span
+            className="admin-topbar__menuwrap"
+            ref={exportRef}
+          >
             <Button
               size="sm"
               variant="secondary"
               loading={exportBusy}
               onClick={handleExportClick}
               aria-haspopup={filtersActive ? "menu" : undefined}
-              aria-expanded={filtersActive ? exportOpen : undefined}
+              aria-expanded={
+                filtersActive ? exportOpen : undefined
+              }
             >
               Export
             </Button>
+
             {exportOpen ? (
               <div
                 className="admin-menu admin-export-menu"
@@ -168,9 +303,12 @@ export default function AdminTopBar({
                   onClick={pickScope("filtered")}
                 >
                   Export{" "}
-                  <span className="admin-menu__count">{filteredCount}</span>{" "}
+                  <span className="admin-menu__count">
+                    {filteredCount}
+                  </span>{" "}
                   filtered
                 </button>
+
                 <button
                   type="button"
                   role="menuitem"
@@ -178,24 +316,37 @@ export default function AdminTopBar({
                   onClick={pickScope("all")}
                 >
                   Export all{" "}
-                  <span className="admin-menu__count">{totalCount}</span>
+                  <span className="admin-menu__count">
+                    {totalCount}
+                  </span>
                 </button>
               </div>
             ) : null}
           </span>
-          <span className="admin-topbar__menuwrap" ref={menuRef}>
+
+          {/* More actions */}
+          <span
+            className="admin-topbar__menuwrap"
+            ref={menuRef}
+          >
             <button
               type="button"
               className="admin-topbar__more"
               aria-label="More actions"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((o) => !o)}
+              onClick={() =>
+                setMenuOpen((open) => !open)
+              }
             >
               ⋯
             </button>
+
             {menuOpen ? (
-              <div className="admin-menu" role="menu">
+              <div
+                className="admin-menu"
+                role="menu"
+              >
                 <button
                   type="button"
                   role="menuitem"
@@ -204,6 +355,7 @@ export default function AdminTopBar({
                 >
                   Check-in desk…
                 </button>
+
                 <button
                   type="button"
                   role="menuitem"
@@ -212,7 +364,12 @@ export default function AdminTopBar({
                 >
                   Import time slots…
                 </button>
-                <div className="admin-menu__divider" aria-hidden="true" />
+
+                <div
+                  className="admin-menu__divider"
+                  aria-hidden="true"
+                />
+
                 <button
                   type="button"
                   role="menuitem"
@@ -221,15 +378,19 @@ export default function AdminTopBar({
                 >
                   Force logout all…
                 </button>
+
                 <button
                   type="button"
                   role="menuitem"
                   className="admin-menu__item admin-menu__item--destructive"
                   aria-expanded={dangerOpen}
-                  onClick={() => setDangerOpen((o) => !o)}
+                  onClick={() =>
+                    setDangerOpen((open) => !open)
+                  }
                 >
                   Danger zone…
                 </button>
+
                 {dangerOpen ? (
                   <>
                     <button
@@ -240,6 +401,7 @@ export default function AdminTopBar({
                     >
                       Reset interview data…
                     </button>
+
                     <button
                       type="button"
                       role="menuitem"
@@ -250,7 +412,12 @@ export default function AdminTopBar({
                     </button>
                   </>
                 ) : null}
-                <div className="admin-menu__divider" aria-hidden="true" />
+
+                <div
+                  className="admin-menu__divider"
+                  aria-hidden="true"
+                />
+
                 <button
                   type="button"
                   role="menuitem"
@@ -262,9 +429,17 @@ export default function AdminTopBar({
               </div>
             ) : null}
           </span>
+
+          {/* Admin account */}
           <span className="admin-topbar__user">
-            <Avatar name={userEmail} size={32} />
-            <span className="admin-topbar__email">{userEmail}</span>
+            <Avatar
+              name={userEmail}
+              size={32}
+            />
+
+            <span className="admin-topbar__email">
+              {userEmail}
+            </span>
           </span>
         </>
       }
