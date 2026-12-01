@@ -1,6 +1,5 @@
 # MAFIA Recruitment Dashboard
 
-**Live:** https://mafia-recruitments.web.app
 
 The recruitment tool for **MAFIA — the Music and Fine Arts Club** (MIT Manipal). It runs the club's annual auditions: ~600 candidates interviewed over a few days by 30+ student interviewers working at once, plus a small board overseeing it all and collecting the membership fee. It replaced a chaotic pile of Google Forms and Excel sheets with one live, real-time app.
 
